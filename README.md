@@ -2,7 +2,7 @@
 
 > Written 2026-12-26
 >
-> Scope · Local preview 0.6.0-preview.1 for fixed integer optimization tasks.
+> Scope · Local preview 0.7.0-preview.1 for fixed instances and program families.
 
 [中文说明](README.zh-CN.md) · [ORProof](https://github.com/plll4zzx/ORProof) · [Skill](plugin/skills/orproof/SKILL.md) · [Verification notes](RESULTS.md)
 
@@ -40,7 +40,25 @@ python -B manage.py setup projects/proof --lean-bin $lean
 
 Restart the isolated session and ask it to prove the example and replay the proof. The expected objective is 12. A verified fixed instance requires completed transport, instance_checked status and an accepted audit. The family remains open. For another problem pass a fixed task JSON file with `--task` when creating a fresh project. Use `--repo` for an existing core checkout.
 
-## 3. Other entry points
+## 3. Prove a program family
+
+The public family demo maximizes x subject to 0 ≤ x ≤ 7 and 2x ≤ capacity for every natural capacity. A sample with capacity 2 is included. The sample run gives x = 1. It leaves the universal goal open.
+
+```powershell
+python -B manage.py setup projects/family --family-demo --lean-bin $lean
+```
+
+Restart the isolated session and ask “Check and run the family demo. Prove the original contract, show the trust boundary and replay the proof.” For this demo, expect completed transport, family_checked and program_theorem equal to proved. The typed program theorem covers all enabled actions. Translation uses trusted Python and runtime refinement remains open.
+
+For a custom family, supply the original declarations using the current default core. The contract must have family scope. Add `--data sample.json` for a sample run. Without it the host still allows checking and proving. Keep inputs outside the protected core tree.
+
+```powershell
+python -B manage.py setup projects/study --problem problem.json --contract contract.json --analysis analysis.json --lean-bin $lean
+```
+
+The adapter preserves the original bytes and checks their ordered hashes against the core IR. Use get_diagnostics to inspect witnesses. An open proof alone does not imply a counterexample.
+
+## 4. Other entry points
 
 - **Skill only.** Copy [the orproof folder](plugin/skills/orproof) to a skill directory for your host. The CLI instructions require an existing compatible ORProof checkout.
 - **MCP only.** Run the commands below. Configure your host with the command and arguments in the generated projects/mcp/market/plugins/orproof/.mcp.json file. These paths are specific to this machine.
@@ -53,7 +71,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -B probe.py projects/mcp/market/plugins/orproof/.mcp.json
 ```
 
-## 4. Limits and checks
+## 5. Limits and checks
 
 Use trusted local input. The service runs with the host's permissions. All clients of one project share its history and notes. Keep generated configurations, source archives, logs and evidence private. Use a separate project for each task. Receipts detect accidental changes and are not signed attestations.
 
@@ -67,3 +85,5 @@ $cfg = "projects/mcp/market/plugins/orproof/.mcp.json"
 ```
 
 The [compatibility workflow](.github/workflows/compatibility.yml) checks the pinned version and reports changes to upstream main. It does not advance the pin or run Lean automatically.
+
+For the family demo, run `python -B family_smoke.py projects/family/market/plugins/orproof/.mcp.json` with the MCP dependencies installed. Add `--proofs` for the Lean theorem, replay and failing guard test. Only the default core pin supports family mode in this preview.

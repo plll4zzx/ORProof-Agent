@@ -1,4 +1,4 @@
-"""Fixed-task ORProof adapter for trusted local projects."""
+"""Fixed-instance and program-family ORProof adapter for trusted local projects."""
 import argparse
 import hashlib
 import json
@@ -28,6 +28,31 @@ INVENTORIES = {
 PINS = tuple(BASELINES)
 EXPECTED = {"check": "lowered", "run": "executed", "prove": "instance_checked"}
 TARGETS = ("ORProof.Expected", "ORProof.StackDecode", "ORProof.Semantics")
+
+
+FAMILY_TARGETS = (*TARGETS,"ORProof","ORProof.FamilyCost","ORProof.StackPaths")
+DECLARATIONS = ("problem","contract","analysis")
+
+
+def family_result(folder, cli, report, action, hashes):
+    """Bind the core verdict to the original bytes, including any execution sample."""
+    expected = "family_checked" if action=="prove" else EXPECTED[action]
+    if cli.get("status")!=expected or report.get("input") is not None:
+        return False
+    if not (folder/"ir.json").is_file():
+        return False
+    ir = json.loads((folder/"ir.json").read_bytes())
+    if (ir.get("model")!=list(hashes.values()) or ir.get("id")!=report["revision"]
+            or ir.get("typed",{}).get("task")!=report["task"]):
+        return False
+    if action!="prove":
+        return True
+    if not (folder/"family.json").is_file():
+        return False
+    proof = json.loads((folder/"family.json").read_bytes())
+    return (cli.get("family")==report.get("family")==proof.get("program_theorem")=="proved"
+            and report.get("backend") and proof.get("backend")==report["backend"]
+            and report.get("math_audit","accepted")=="accepted")
 
 
 def digest(data):
@@ -84,12 +109,26 @@ class Bridge:
         self.runs = self.root / "runs"
         self.pin = self.cfg.get("core", PIN)
         self.lean = self.cfg.get("lean_bin")
+        self.family = self.cfg.get("mode")=="family"
+        self.inputs = {}
         self.verify()
 
     def verify(self):
         for path in (self.archive, self.task):
             if digest(path.read_bytes()) != self.cfg[path.name]:
                 raise ValueError("Host input changed: " + path.name)
+        if self.family:
+            hashes = json.loads(self.task.read_bytes())
+            keys = DECLARATIONS + (("data",) if "data" in hashes else ())
+            if self.pin!=PIN or set(hashes)!=set(keys):
+                raise ValueError("Invalid family manifest")
+            for name in keys:
+                content = (self.root/(name+".json")).read_bytes()
+                if digest(content)!=hashes[name]:
+                    raise ValueError("Host input changed: "+name)
+                self.inputs[name] = content
+            if json.loads(self.inputs["contract"]).get("scope")!="family":
+                raise ValueError("Expected family contract")
         with zipfile.ZipFile(self.archive) as src:
             if self.pin not in PINS or src.comment.decode() != self.pin:
                 raise ValueError("Unsupported ORProof revision")
@@ -136,6 +175,8 @@ class Bridge:
         if action not in EXPECTED:
             raise ValueError("Unsupported action")
         self.verify()
+        if self.family and action=="run" and "data" not in self.inputs:
+            raise ValueError("A family run requires host-supplied --data")
         if parent is not None:
             self.read(parent)
         if previous is not None:
@@ -153,9 +194,12 @@ class Bridge:
             (folder / name).write_bytes(text.encode())
         task = folder / "task.json"
         task.write_bytes(self.task.read_bytes())
+        for name, content in self.inputs.items():
+            (folder/(name+".json")).write_bytes(content)
         result = dict(id=key, parent=parent, previous=previous, replay_of=replay_id, action=action,
                       core=self.pin, task_sha256=digest(task.read_bytes()), source_sha256=digest(source.read_bytes()),
-                      scope="fixed instance", started=time.time(), transport="unrecognized", exit_code=None)
+                      scope=("program family" if action!="run" else "sample instance") if self.family else "fixed instance",
+                      started=time.time(), transport="unrecognized", exit_code=None)
         try:
             if action == "prove" and not self.lean:
                 result.update(transport="unavailable", reason="Lean not configured")
@@ -174,6 +218,7 @@ class Bridge:
 
     def invoke(self, folder, result):
         action = result["action"]
+        targets = FAMILY_TARGETS if self.family else TARGETS
         env = environment(self.lean)
         env["ORPROOF_BASELINE"] = BASELINES[self.pin]
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
@@ -182,12 +227,17 @@ class Bridge:
             if action == "prove":
                 result["lean"] = tool_version(self.lean)
                 with (folder / "build.log").open("wb") as log:
-                    subprocess.run([str(Path(self.lean)/("lake.exe" if os.name=="nt" else "lake")), "build", *TARGETS], cwd=Path(tmp)/"formal", env=env,
+                    subprocess.run([str(Path(self.lean)/("lake.exe" if os.name=="nt" else "lake")), "build", *targets], cwd=Path(tmp)/"formal", env=env,
                                    stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    check=True, timeout=150)
             cmd = [sys.executable, "-E", "-s", "-B", "-X", "utf8", "-m", "orproof", action,
-                   "--task", str(folder/"task.json"), "--program", str(folder/"candidate.orp"),
+                   "--program", str(folder/"candidate.orp"),
                    "--output", str(folder/"evidence")]
+            if self.family:
+                for name in self.inputs:
+                    cmd.extend(["--"+name, str(folder/(name+".json"))])
+            else:
+                cmd.extend(["--task", str(folder/"task.json")])
             for field, flag in (("previous","--previous"), ("replay_of","--replay")):
                 if result[field]:
                     cmd.extend([flag, str(self.runs/result[field]/"evidence")])
@@ -207,13 +257,21 @@ class Bridge:
             result["transport"] = "open"
             return
         path = folder/"evidence/report.json"
-        if proc.returncode or cli.get("status") != EXPECTED[action] or not path.is_file():
+        if proc.returncode or not path.is_file():
             return
         report = json.loads(path.read_bytes())
         if (not all(cli.get(k) and cli[k]==report.get(k) for k in ("revision","task","status"))
                 or report.get("inventory") != INVENTORIES[self.pin]
-                or report.get("input") != result["task_sha256"] or report.get("action") != action
-                or (action=="prove" and report.get("audit")!="accepted")):
+                or report.get("action") != action):
+            return
+        if self.family:
+            hashes = {k:digest(v) for k,v in self.inputs.items()}
+            if not family_result(path.parent,cli,report,action,hashes):
+                return
+            result.update(family=report.get("family"),backend=report.get("backend"),
+                          math_audit=report.get("math_audit"), native_refinement=report.get("native_refinement"))
+        elif (report.get("input") != result["task_sha256"] or cli.get("status")!=EXPECTED[action]
+              or (action=="prove" and report.get("audit")!="accepted")):
             return
         if result["previous"] and report.get("parent") != self.read(result["previous"])["receipt"]["cli"]["revision"]:
             return
@@ -222,6 +280,10 @@ class Bridge:
             if old["report"] != report:
                 return
             result["replay_matched"] = True
+        if self.family and action=="prove":
+            proof = json.loads((path.parent/"family.json").read_bytes())
+            result["boundary"] = proof.get("boundary")
+            result["program_theorem"] = proof["program_theorem"]
         result.update(transport="completed", audit=report.get("audit"))
 
     def history(self, limit=20):
@@ -243,7 +305,9 @@ class Bridge:
         receipt = data["receipt"]
         report = data.get("report",{})
         return dict(id=key, action=receipt["action"], transport=receipt["transport"],
-                    cli=receipt.get("cli"), audit=report.get("audit"), changed=report.get("changed"),
+                    scope=receipt.get("scope"), boundary=receipt.get("boundary"), family=report.get("family"), backend=report.get("backend"),
+                    witnesses=data.get("feedback",{}).get("witnesses",[]),
+                    native_refinement=report.get("native_refinement"), cli=receipt.get("cli"), audit=report.get("audit"), changed=report.get("changed"),
                     declarations=report.get("declaration_changes"), issue=report.get("issue"),
                     diagnostics=data.get("feedback",{}).get("diagnostics"), reason=receipt.get("reason"))
 
@@ -257,11 +321,18 @@ def main():
 
     @server.tool()
     def inspect_task() -> dict:
-        """Get fixed task, optional public example and host capability information."""
+        """Get the host task or family declarations, optional public example and host capability information."""
         bridge.verify()
-        return dict(task=json.loads(bridge.task.read_bytes()), core=bridge.pin,
+        task = ({k:json.loads(v) for k,v in bridge.inputs.items()} if bridge.family
+                else json.loads(bridge.task.read_bytes()))
+        actions = ["check"]
+        if not bridge.family or "data" in bridge.inputs:
+            actions.append("run")
+        if bridge.lean:
+            actions.append("prove")
+        return dict(task=task, core=bridge.pin, mode="family" if bridge.family else "fixed",
                     lean=bridge.cfg.get("lean_version"), example=bridge.cfg.get("example"),
-                    actions=list(EXPECTED) if bridge.lean else ["check","run"])
+                    actions=actions)
 
     @server.tool()
     def check(program: str, parent: str | None = None, modules: dict[str,str] | None = None,
@@ -272,13 +343,13 @@ def main():
     @server.tool()
     def run(program: str, parent: str | None = None, modules: dict[str,str] | None = None,
             previous: str | None = None) -> dict:
-        """Execute a fixed instance. Execution does not establish optimality."""
+        """Execute the configured instance or family sample. Execution does not establish optimality."""
         return bridge.execute("run",program,parent,modules,previous)
 
     @server.tool()
     def prove(program: str, parent: str | None = None, modules: dict[str,str] | None = None,
               previous: str | None = None) -> dict:
-        """Build Lean dependencies and ask ORProof to verify this fixed instance."""
+        """Build Lean dependencies and ask ORProof to verify the fixed instance or family contract."""
         return bridge.execute("prove",program,parent,modules,previous)
 
     @server.tool()

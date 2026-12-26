@@ -1,8 +1,8 @@
-# ORProof Agent 本地预览版 0.6.0-preview.1
+# ORProof Agent 本地预览版 0.7.0-preview.1
 
 > 写作日期：2026-12-26
 >
-> 范围：Windows 上的固定整数优化任务、Codex 本地插件、研究用 Skill 和 stdio MCP 服务。
+> 范围：Windows 上的固定整数实例、程序族契约、Codex 本地插件、研究用 Skill 和 stdio MCP 服务。
 
 [English](README.md) · [逐步方案与里程碑](PLAN.md) · [验收结果与待验范围](RESULTS.md) · [研究用 Skill](plugin/skills/orproof/SKILL.md)
 
@@ -52,6 +52,22 @@ codex
 
 要只构建文件，可用已安装 requirements.txt 的 Python 执行 `build.py ../ORProof --dest projects/new`。[插件包格式](https://developers.openai.com/plugins/build/plugins) 使用本地市场和绝对启动路径。移动到另一台机器须重建。保留旧项目、解释器和工具链以便复核。
 
+### 2.3 证明一个程序族
+
+演示问题要求对每个自然数容量 capacity，在 0 ≤ x ≤ 7 且 2x ≤ capacity 的条件下最大化整数 x。容量为 2 的样本得到 x = 1。重启隔离会话后，请 Agent 对同一候选分别运行样本、证明原契约、说明信任范围并重放证明。
+
+```powershell
+python -B manage.py setup projects/family --family-demo --lean-bin $lean
+```
+
+自定义项目使用以下命令，要求契约的 scope 为 family。可追加 `--data sample.json`。没有样本时仍可检查和证明。程序族模式只支持默认核心提交。将输入保存在核心源码树之外。
+
+```powershell
+python -B manage.py setup projects/study --problem problem.json --contract contract.json --analysis analysis.json --lean-bin $lean
+```
+
+程序族证明要求 transport 为 completed、状态为 family_checked、program_theorem 为 proved。演示定理覆盖全部允许动作。翻译依赖受信的 Python 实现，执行器对应仍为 open。可通过 get_diagnostics 查看失败样本。证明未完成本身不能说明算法错误。
+
 ## 3. 使用与可信范围
 
 ### 3.1 工具
@@ -93,3 +109,5 @@ $cfg = "projects/proof/market/plugins/orproof/.mcp.json"
 ```
 
 [预实验脚本](preflight.py) 对比公开 CLI、Skill 中的演示步骤和两套 MCP 运行记录。它不调用研究模型。[登记脚本](experiment.py) 的 freeze 子命令记录模型、预算和构件摘要，register 子命令要求评估者提供独立保存的计划摘要及题目。每题创建 16 条待验记录。评估者需另行保管原始登记、记录实际尝试并复核，脚本不判定数学正确性或评估独立性。
+
+执行 `python -B family_smoke.py projects/family/market/plugins/orproof/.mcp.json` 可测试样本与重放。加上 `--proofs` 后测试 Lean 证明、重放和错误守卫。请使用装有 MCP 依赖的环境。
