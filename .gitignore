@@ -1,0 +1,16 @@
+.venv/
+runtime/
+snapshot.zip
+trial/
+*.log
+__pycache__/
+local/
+projects/
+.sandbox/
+**/host.json
+**/runs/
+**/notes/
+**/.mcp.json
+.env
+.env.*
+*.pyc

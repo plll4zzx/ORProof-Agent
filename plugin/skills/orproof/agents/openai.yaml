@@ -1,0 +1,4 @@
+interface:
+  display_name: "ORProof"
+  short_description: "检查和运行 ORProof 候选，核对固定实例的证据与未决目标"
+  default_prompt: "使用 $orproof 检查候选并说明实例结果及尚未证明的结论。"
