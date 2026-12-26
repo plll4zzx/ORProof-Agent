@@ -62,6 +62,9 @@ if __name__=="__main__":
     parser.add_argument("--lean-bin",type=Path)
     parser.add_argument("--task",type=Path)
     parser.add_argument("--core")
+    parser.add_argument("--family-demo",action="store_true")
+    for name in ("problem","contract","analysis","data"):
+        parser.add_argument("--"+name,type=Path)
     args = parser.parse_args()
     HOME.mkdir(parents=True,exist_ok=True)
     if args.action=="remove":
@@ -85,5 +88,10 @@ if __name__=="__main__":
         for option,value in (("--task",args.task),("--core",args.core),("--lean-bin",args.lean_bin)):
             if value:
                 cmd.extend([option,str(value)])
+        if args.family_demo:
+            cmd.append("--family-demo")
+        for name in ("problem","contract","analysis","data"):
+            if getattr(args,name):
+                cmd.extend(["--"+name,str(getattr(args,name))])
         subprocess.run(cmd,check=True)
     activate(project)

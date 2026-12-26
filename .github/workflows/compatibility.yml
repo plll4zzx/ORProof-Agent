@@ -24,6 +24,8 @@ jobs:
       - run: python -B build.py --dest projects/ci
       - run: python -B smoke.py projects/ci/market/plugins/orproof/.mcp.json
       - run: python -B smoke.py projects/ci/market/plugins/orproof/.mcp.json --mode revision
+      - run: python -B build.py --family-demo --dest projects/family
+      - run: python -B family_smoke.py projects/family/market/plugins/orproof/.mcp.json
       - name: Compare public main with the tested commit
         shell: pwsh
         run: |

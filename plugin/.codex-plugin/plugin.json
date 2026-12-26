@@ -1,7 +1,7 @@
 {
   "name": "orproof",
-  "version": "0.6.0-preview.1",
-  "description": "Check and execute ORProof candidates for a host-selected fixed task.",
+  "version": "0.7.0-preview.1",
+  "description": "Check and execute ORProof candidates for a fixed instance or a program family.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {"displayName": "ORProof"}

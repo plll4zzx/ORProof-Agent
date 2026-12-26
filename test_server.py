@@ -140,3 +140,62 @@ class BridgeTests(unittest.TestCase):
         run.side_effect = fake
         for inventory, expected in ((BASELINES[PIN],"unrecognized"),(INVENTORIES[PIN],"completed")):
             self.assertEqual(self.b.execute("check","a")["transport"],expected)
+
+class FamilyTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        archive = self.root/"snapshot.zip"
+        with zipfile.ZipFile(archive,"w") as z:
+            z.comment = PIN.encode()
+        self.hashes = {}
+        for k in ("problem","contract","analysis"):
+            raw = json.dumps({"scope":"family"} if k=="contract" else {"key":k}).encode()
+            (self.root/(k+".json")).write_bytes(raw)
+            self.hashes[k] = digest(raw)
+        task = self.root/"task.json"
+        save(task,self.hashes)
+        cfg = self.root/"host.json"
+        save(cfg,{"mode":"family","snapshot.zip":digest(archive.read_bytes()),"task.json":digest(task.read_bytes())})
+        self.bridge = Bridge(cfg)
+
+    def test_no_data_still_preserves_declarations(self):
+        with self.assertRaisesRegex(ValueError,"--data"):
+            self.bridge.execute("run","program v1")
+        result = self.bridge.execute("prove","program v1")
+        self.assertEqual(result["transport"],"unavailable")
+        for key,h in self.hashes.items():
+            self.assertEqual(result["files"][key+".json"],h)
+
+    def test_changed_contract(self):
+        (self.root/"contract.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError,"contract"):
+            self.bridge.execute("check","program v1")
+
+    def test_family_verdict_requires_matching_inputs_and_theorem(self):
+        from server import family_result
+        cli = {"family":"proved","status":"family_checked"}
+        report = dict(cli,backend="paths",task="t",revision="r")
+        save(self.root/"ir.json",dict(id="r",typed={"task":"t"},model=list(self.hashes.values())))
+        def accepted():
+            return family_result(self.root,cli,report,"prove",self.hashes)
+        self.assertFalse(accepted())
+        save(self.root/"family.json",dict(backend="paths",program_theorem="proved"))
+        self.assertTrue(accepted())
+        report["math_audit"]="open"
+        self.assertFalse(accepted())
+        report.pop("math_audit")
+        cli["family"]="open"
+        self.assertFalse(accepted())
+        cli["family"]="proved"
+        self.hashes["analysis"]="wrong"
+        self.assertFalse(accepted())
+
+    def test_reject_mixed_task_modes(self):
+        import sys
+        cmd=[sys.executable,"-B",str(Path(__file__).with_name("build.py")),"--dest",str(self.root/"out")]
+        for args in (["--family-demo","--task","other"],["--problem","p"],["--data","sample"]):
+            result = subprocess.run([*cmd,*args],capture_output=True)
+            self.assertEqual(result.returncode,2)
+            self.assertFalse((self.root/"out").exists())
